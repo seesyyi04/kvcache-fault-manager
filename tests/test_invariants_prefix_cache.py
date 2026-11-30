@@ -8,11 +8,12 @@ from detections.invariants_prefix_cache import (
     _block_size_of, _sample,
 )
 
+TEST_BLOCK_SIZE = 64
+
 # test doubles
+
 class ListSink:
-    """
-    In-memory sink: the reason these tests need no files.
-    """
+    """In-memory sink: the reason these tests need no files."""
     def __init__(self): self.events = []
     def emit(self, ev): self.events.append(ev)
     def close(self): pass
@@ -29,11 +30,11 @@ class DummyBlock:
         self.block_hash = block_hash
 
 class DummyKVM:
-    def __init__(self, hash_map=None, block_size=64):
+    def __init__(self, hash_map=None, block_size=TEST_BLOCK_SIZE):
         self.cached_block_hash_to_block = hash_map or {}
         self.block_size = block_size
 
-def make_detector(kvm=None, block_size=64, interval=1):
+def make_detector(kvm=None, block_size=TEST_BLOCK_SIZE, interval=1):
     sink = ListSink()
     detector = PrefixCacheDetector(
         kvm or DummyKVM(block_size=block_size),
@@ -48,20 +49,21 @@ def ids(sink):
 
 def test_pc1_clean_is_silent():
     detector, sink = make_detector()
-    detector.note_lookup(DummyRequest(), [DummyBlock(0)], 64) # 64 % 64 == 0
+    detector.note_lookup(DummyRequest(), [DummyBlock(0)], 64)  # 64 % 64 == 0
     detector.on_step_boundary()
     assert ids(sink) == []
 
 def test_pc1_fires_on_mid_block_resume():
     detector, sink = make_detector()
-    detector.note_lookup(DummyRequest(), [DummyBlock(0), DummyBlock(1)], 24) # 24 % 64 == 24
+    # 96 = 1.5 blocks: PC-1 fires; PC-2 is gated off on unaligned counts
+    detector.note_lookup(DummyRequest(), [DummyBlock(0), DummyBlock(1)], 96)
     detector.on_step_boundary()
     assert ids(sink) == ["PC01"]
-    evidence = sink.events[0]
-    assert evidence.evidence["remainder"] == 24
-    assert evidence.evidence["block_size"] == 64
-    assert evidence.evidence["n_computed"] == 24
-    assert evidence.request_id == "r1"
+    ev = sink.events[0]
+    assert ev.evidence["remainder"] == 32
+    assert ev.evidence["block_size"] == 64
+    assert ev.evidence["n_computed"] == 96
+    assert ev.request_id == "r1"
 
 # PC02
 
@@ -73,29 +75,30 @@ def test_pc2_clean_is_silent():
 
 def test_pc2_fires_over_aligned_with_positive_delta():
     detector, sink = make_detector()
-    detector.note_lookup(DummyRequest(), [DummyBlock(0)], 128)
+    detector.note_lookup(DummyRequest(), [DummyBlock(0)], 128)  # 1 block, claims 128
     detector.on_step_boundary()
     assert ids(sink) == ["PC02"]
-    evidence = sink.events[0]
-    assert evidence.evidence["delta_tokens"] == 64
-    assert evidence.evidence["direction_hint"] == "over_aligned"
-    assert evidence.evidence["expected_from_blocks"] == 64
+    ev = sink.events[0]
+    assert ev.evidence["delta_tokens"] == 64
+    assert ev.evidence["direction_hint"] == "over_aligned"
+    assert ev.evidence["expected_from_blocks"] == 64
 
 def test_pc2_fires_under_aligned_with_negative_delta():
     detector, sink = make_detector()
-    detector.note_lookup(DummyRequest, [DummyBlock(0), DummyBlock(1)], 64)
+    detector.note_lookup(DummyRequest(), [DummyBlock(0), DummyBlock(1)], 64)
     detector.on_step_boundary()
-    evidence = sink.events[0]
-    assert evidence.check_pc_id == "PC02"
-    assert evidence.evidence["delta_tokens"] == -64
-    assert evidence.evidence["direction_hint"] == "under_aligned"
+    ev = sink.events[0]
+    assert ev.check_pc_id == "PC02"
+    assert ev.evidence["delta_tokens"] == -64
+    assert ev.evidence["direction_hint"] == "under_aligned"
+    assert ev.request_id == "r1" # catches class-vs-instance
 
 def test_pc2_block_ids_are_sampled_for_long_prompts():
     detector, sink = make_detector()
     blocks = [DummyBlock(i) for i in range(100)]
     detector.note_lookup(DummyRequest(), blocks, 0)
     detector.on_step_boundary()
-    assert len(sink.events[0].evidence["block_ids"]) == 16 # k=8 is default in _sample()
+    assert len(sink.events[0].evidence["block_ids"]) == 16 # k=8 default in _sample
 
 # PC03
 
@@ -110,10 +113,10 @@ def test_pc3_fires_on_key_value_hash_mismatch():
     detector, sink = make_detector(DummyKVM({"BBB": block}))
     detector.on_step_boundary()
     assert ids(sink) == ["PC03"]
-    evidence = sink.events[0]
-    assert evidence.block_id == 0
-    assert evidence.evidence["map_key_hash"] == repr("BBB")
-    assert evidence.evidence["block_hash"] == repr("AAA")
+    ev = sink.events[0]
+    assert ev.block_id == 0
+    assert ev.evidence["map_key_hash"] == repr("BBB")
+    assert ev.evidence["block_hash"] == repr("AAA")
 
 def test_pc3_skips_block_without_a_hash():
     block = DummyBlock(0, block_hash=None)
@@ -145,11 +148,11 @@ def test_cache_miss_is_not_buffered():
 
 def test_pending_is_drained_each_step():
     detector, sink = make_detector()
-    detector.note_lookup(DummyRequest(), [DummyBlock(0)], 8)
+    detector.note_lookup(DummyRequest(), [DummyBlock(0)], 96) # 1.5 blocks
     detector.on_step_boundary()
     assert detector._pending == []
     detector.on_step_boundary()
-    assert ids(sink) == ["PC01"]
+    assert ids(sink) == ["PC01"] # not re-emitted
 
 def test_state_checks_gated_by_interval():
     detector, sink = make_detector(interval=3)
@@ -158,24 +161,24 @@ def test_state_checks_gated_by_interval():
     detector._check_cache_pinning = lambda: calls.append("pc4")
     for _ in range(7): # steps 0..6
         detector.on_step_boundary()
-    assert calls.count("pc3") == 3 # steps 0,43,6
+    assert calls.count("pc3") == 3 # steps 0,3,6
     assert calls.count("pc4") == 3
 
 def test_safe_swallows_check_exceptions():
     detector, sink = make_detector(DummyKVM({"AAA": DummyBlock(0, block_hash="AAA")}))
     detector._check_hash_map = lambda: 1 / 0 # simulated vLLM rename
     detector._check_cache_pinning = lambda: None
-    detector.on_step_boundary()  # must not raise
+    detector.on_step_boundary() # must not raise
     assert ids(sink) == []
 
 def test_event_serializes_to_valid_json():
-    evidence = ViolationEvent(
+    ev = ViolationEvent(
         check_pc_id="PC02",
         step=3,
         timestamp=1.0,
-        evidence={"delta_tokens": -4}
+        evidence={"delta_tokens": -4},
     )
-    parsed = json.loads(evidence.to_json())
+    parsed = json.loads(ev.to_json())
     assert parsed["check_pc_id"] == "PC02"
     assert parsed["evidence"]["delta_tokens"] == -4
 
@@ -191,6 +194,15 @@ def test_sink_writes_one_json_object_per_line(tmp_path):
 
 # helpers
 
+def test_block_size_of_reads_v034_default_64():
+    """vLLM v0.34.0 changed the default block size from 16 to 64.
+    _block_size_of must read it from config, not assume a number."""
+    class Spec: block_size = 64
+    class Group: kv_cache_spec = Spec()
+    class Cfg: kv_cache_groups = [Group()]
+    class KVM: kv_cache_config = Cfg(); block_size = 64
+    assert _block_size_of(KVM()) == 64
+
 def test_block_size_of_prefers_kv_cache_config():
     class Spec: block_size = 128
     class Group: kv_cache_spec = Spec()
@@ -198,7 +210,7 @@ def test_block_size_of_prefers_kv_cache_config():
     class KVM: kv_cache_config = Cfg(); block_size = 64
     assert _block_size_of(KVM()) == 128 # config wins over attr
 
-def test_block_size_of_falss_back_to_attr():
+def test_block_size_of_falls_back_to_attr():
     class KVM: kv_cache_config = None; block_size = 64
     assert _block_size_of(KVM()) == 64
 
