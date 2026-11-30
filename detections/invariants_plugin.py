@@ -37,8 +37,9 @@ from __future__ import annotations
 
 import atexit
 import os
+import sys
 import threading
-from typing import Any, Optional
+import traceback
 
 from .invariants_prefix_cache import PrefixCacheDetector, _block_size_of
 
@@ -53,6 +54,23 @@ _prefix_cache_detect = None # Optional[PrefixCacheDetecor]
 
 _ORIGINAL_GCB = None
 _ORIGINAL_SCHEDULE = None
+
+_reported = set()
+
+def _report_once(where, exception):
+    sig = (where, type(exception).__name__)
+    if sig in _reported:
+        return
+    _reported.add(sig)
+    tb = "".join(traceback.format_exception_only(type(exception), exception)).strip()
+    print(f"[invariants_plugin.py] {where} failed pid={os.getpid()} (reported once): {tb}",
+          file=sys.stderr, flush=True)
+    detector = _prefix_cache_detect
+    if det is not None:
+        try:
+            det._record_error(f"plugin:{where}", exception)
+        except Exception:
+            pass
 
 # Entry point
 def register():
@@ -111,17 +129,24 @@ def _patched_get_computed_blocks(self, *args, **kwargs):
     Calls the wrapped function first, then forwards (request, blocks, n_computed) to
     the prefix-cache detector. This function never raises; any failure here is swallowed
     so serving continues.
-    TODO: Print out failure
     """
     result = _ORIGINAL_GCB(self, *args, **kwargs)
     try:
         det = _ensure_prefix_cache_detector(self)
         request = args[0] if args else kwargs.get("request")
-        blocks, n_computed = result
-        det.note_lookup(request, blocks, n_computed)
-    except Exception:
-        pass
+        blocks, n_computed = result[0], result[1]
+        boundary = result[2] if len(result) > 2 else None
+        det.note_lookup(request, blocks, n_computed, shared_prefix_boundary=boundary)
+    except Exception as e:
+        _report_once("get_computed_blocks", e)
     return result
+
+def _fan_out(aborted=None):
+    for det in list(_detectors):
+        try:
+            det.on_step_boundary(aborted=aborted)
+        except Exception as e:
+            _report_once("on_step_boundary", e)
 
 def _patched_schedule(self, *args, **kwargs):
     """
@@ -131,15 +156,25 @@ def _patched_schedule(self, *args, **kwargs):
     when invariants may be checked safely. Fan out to every active detector so a future
     subsystem does not have to add its own schedule wrapper.
     """
-    out = _ORIGINAL_SCHEDULE(self, *args, **kwargs)
-    for det in list(_detectors):
-        try:
-            det.on_step_boundary()
-        except Exception:
-            pass
+    try:
+        out = _ORIGINAL_SCHEDULE(self, *args, **kwargs)
+    except BaseException as e:
+        _fan_out(aborted=f"{type(e).__name__}: {e}")
+        raise
+    _fan_out()
     return out
 
 # Lazy detector construction
+def _shutdown(detector):
+    try:
+        detector.finalize()
+    except Exception:
+        pass
+    try:
+        detector.sink.close()
+    except Exception:
+        pass
+
 def _ensure_prefix_cache_detector(manager):
     """
     Create the prefix-cache detector on first use.
@@ -154,12 +189,13 @@ def _ensure_prefix_cache_detector(manager):
         return _prefix_cache_detect
     with _install_lock:
         if _prefix_cache_detect is None:
-            interval = int(os.environ.get("DETECTION_STATE_CHECK_INTERVAL", "1"))
-            _prefix_cache_detect = PrefixCacheDetector(
+            det = PrefixCacheDetector(
                 manager,
                 _block_size_of(manager),
-                state_check_interval=interval,
+                state_check_interval=int(os.environ.get("DETECTION_STATE_CHECK_INTERVAL", "1")),
+                coverage_interval=int(os.environ.get("DETECTION_COVERAGE_INTERVAL", "100")),
             )
-            _detectors.append(_prefix_cache_detect)
-            atexit.register(_prefix_cache_detect.sink.close)
+            _detectors.append(detector)
+            atexit.register(_shutdown, detector)
+            _prefix_cache_detect = detector
     return _prefix_cache_detect

@@ -34,8 +34,8 @@ def _ask(question):
     c = OpenAI(base_url=BASE, api_key="EMPTY")
     return c.chat.completions.create(
         model=MODEL,
-        messages=[ {"role": "system", "content": LONG_PREFIX}
-                {"role": "user", "content": question}],
+        messages=[ {"role": "system", "content": LONG_PREFIX},
+                   {"role": "user", "content": question}],
         temperature=0.0, max_tokens=16,
         extra_body={"include_metrics": True},
     )

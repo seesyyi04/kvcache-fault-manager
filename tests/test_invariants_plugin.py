@@ -101,7 +101,7 @@ def build_vllm_modules(monkeypatch):
 
 def restore_dummies():
     """
-    Un-patche the fake classes' methods.
+    Un-patch the fake classes' methods.
 
     The plugin patches by direct assignment inside _install(), which monkeypatch does not track.
     Restoring here huarateees a test that called _install() does not contaminate the next test with
