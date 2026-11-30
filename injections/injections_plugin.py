@@ -139,7 +139,7 @@ def injected(self, *args, **kwargs):
 def _install():
     global _ORIGINAL, _CFG
     import vllm.v1.core.kv_cache_manager as kvm # only imported when fault is active
-    from injections.injectFID01 import Fid01Mode, inject_fid01
+    from injections.inject_fid01 import Fid01Mode, inject_fid01
 
     mode_map = {
         "over_aligned": Fid01Mode.OVER_ALIGNED,

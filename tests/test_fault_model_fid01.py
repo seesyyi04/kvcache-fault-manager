@@ -1,6 +1,6 @@
 # tests/test_fault_model_fid01.py
 import pytest
-from injections.injectFID01 import (
+from injections.inject_fid01 import (
     Fid01Mode, over_aligned, under_aligned, misaligned, inject_fid01,
 )
 
