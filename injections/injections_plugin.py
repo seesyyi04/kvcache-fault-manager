@@ -94,9 +94,10 @@ def injected(self, *args, **kwargs):
     Replacement for KVCacheManager.get_computed_blocks.
     """
     request = args[0] if args else kwargs.get("request")
-    blocks, n_computed = _ORIGINAL(self, *args, **kwargs)
+    out = _ORIGINAL(self, *args, **kwargs)
+    blocks, n_computed, *rest = out
     if request is None or n_computed <= 0:
-        return blocks, n_computed # not a prefix-cache hit
+        return (blocks, n_computed, *rest) # not a prefix-cache hit
 
     cfg = _CFG
     block_size = _block_size_of(self)
@@ -131,9 +132,9 @@ def injected(self, *args, **kwargs):
             else:
                 record.update(injected=True, corrupted=corrupted)
                 _write(record)
-                return blocks, corrupted
+                return (blocks, corrupted, *rest)
     _write(record)
-    return blocks, n_computed
+    return (blocks, n_computed, *rest)
 
 # The patch
 def _install():
