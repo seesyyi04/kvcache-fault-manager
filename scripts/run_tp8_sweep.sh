@@ -116,7 +116,7 @@ model_tag() {  # meta-llama/Llama-3.1-70B-Instruct -> llama3.1-70b
 }
 
 log "unit tests"
-[[ "$DRY_RUN" == 1 ]] || pytest -q tests/test_fault_model_fid01.py
+[[ "$DRY_RUN" == 1 ]] || pytest -q tests/
 
 for model in $MODELS; do
   tag="$(model_tag "$model")"
@@ -141,6 +141,8 @@ for model in $MODELS; do
     export FAULT_MODE FAULT_SEED MODEL="$model"
     export FAULT_P="$FAULT_P_RUN"
     export FAULT_LOG_PATH="$out/faulted_request_ids.jsonl"
+    export DETECTION_LOG_PATH="$out/detection_events.jsonl"
+    export KVFM_RUN_ID="${tag}_tp${TP}_${name}_p${FAULT_P_RUN}_seed${FAULT_SEED}_prefix_${pc}"
     export LAUNCHER_STATUS_PATH="$out/launcher_status.json"
     srv_log="$LOG_DIR/${tag}_tp${TP}_${name}_prefix_${pc}.log"
 
@@ -151,7 +153,7 @@ for model in $MODELS; do
       log "would run: python runner.py --out $out --model $model --prefix-caching $pc --tp $TP --concurrency $CONCURRENCY"
     else
       python runner.py --out "$out" --model "$model" --prefix-caching "$pc" --tp "$TP" \
-        --concurrency "$CONCURRENCY"
+        --concurrency "$CONCURRENCY" || log "runner exited non-zero (expected for misaligned)"
       cp "$srv_log" "$out/server.log"
       [[ "$FAULT_MODE" != clean && ! -s "$FAULT_LOG_PATH" ]] && \
         log "WARNING: $name produced no fault-log lines; check the plugin is installed and FAULT_MODE reached the server"
