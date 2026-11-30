@@ -34,7 +34,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Optional
 
-# Evidence record and sink (subsystem-agnostic primitives)
+# Evidence record and sink (subsystem-agnostic primitives) ---------------------------------------
 @dataclass
 class ViolationEvent:
     """
@@ -82,7 +82,7 @@ class ViolationSink:
 
     def close(self):
         with self._lock:
-            if self._fh is not none:
+            if self._fh is not None:
                 self._fh.close()
                 self._fh = None
 
@@ -95,7 +95,7 @@ def _block_id(block):
     """
     return getattr(block, "block_id", block)
 
-def _hash_value(hash):
+def _hash_value(hash_val):
     """
     Accept either a BlockHash object or a raw hash value.
     args:
@@ -112,21 +112,21 @@ def _sample(sequence, k=8):
     """
     if len(sequence) <= 2 * k:
         return list(sequence)
-    return list(sequence[:k] + list(seq[-k:]))
+    return list(sequence[:k] + list(sequence[-k:]))
 
 def _block_size_of(kv_manager):
     """
     Block size the KV Cache manager is actually using.
 
-    Exposed for the plugin to pass into PreficCacheDetector at lazy init.
+    Exposed for the plugin to pass into PrefixCacheDetector at lazy init.
     """
     config = getattr(kv_manager, "kv_cache_config", None)
     groups = getattr(config, "kv_cache_groups", None) if config is not None else None
     if groups:
-        size = {grp.kv_cache_spec.block_size for grp in groups}
+        sizes = {grp.kv_cache_spec.block_size for grp in groups}
         if len(sizes) == 1:
             return int(sizes.pop())
-    block_size = getattr(kvm, "block_size", None)
+    block_size = getattr(kv_manager, "block_size", None)
     if block_size:
         return int(block_size)
     raise RuntimeError("invariant_prefix_cache: cannot determine block size.")
@@ -136,7 +136,7 @@ class PrefixCacheDetector:
     """
     Runs prefix-cache invariants at EngineCore step boundaries.
 
-    Hot path (the plugin's wrapper around get_computed_blcoks) calls
+    Hot path (the plugin's wrapper around get_computed_blocks) calls
     note_lookup() - one list append, no I/O. All checking happens in
     on_step_boundary(), after the scheduler has finished its update.
     """
@@ -213,7 +213,7 @@ class PrefixCacheDetector:
         self._emit(ViolationEvent(
             check_pc_id="PC01",
             step=self._step,
-            timestamp=time.time()
+            timestamp=time.time(),
             request_id=getattr(request, "request_id", None),
             rank=self.rank,
             evidence={
@@ -230,6 +230,8 @@ class PrefixCacheDetector:
 
     def _check_pc2(self, request, blocks, n_computed):
         block_size = self.block_size
+        if n_computed % block_size != 0:
+            return # PC01 owns misalignment; do not emit a misleading hint
         n_blocks = len(blocks)
         expected = n_blocks * block_size
         if expected == n_computed:
@@ -239,7 +241,7 @@ class PrefixCacheDetector:
         self._emit(ViolationEvent(
             check_pc_id="PC02",
             step=self._step,
-            timestamp=time.time()
+            timestamp=time.time(),
             request_id=getattr(request, "request_id", None),
             rank=self.rank,
             evidence={
@@ -315,11 +317,11 @@ class PrefixCacheDetector:
                     block_id=_block_id(block),
                     rank=self.rank,
                     evidence={
-                        "ref_count": ref,
+                        "ref_cnt": ref,
                         "map_key_hash": repr(_hash_value(key)),
                     },
                     detail=(
-                        f"cached block {_block_id(block)} has ref_count={ref}; "
+                        f"cached block {_block_id(block)} has ref_cnt={ref}; "
                         "prefix-cache-pinned blocks must hold a reference"
                     )
                 ))

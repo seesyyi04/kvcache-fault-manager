@@ -10,9 +10,10 @@ dependencies = ["datasets", "openai", "pytest"]
 
 [project.entry-points."vllm.general_plugins"]
 fid01 = "injections.plugin:register"
+detection = "detections.invariants_plugin:register"
 
 [tool.setuptools.packages.find]
-include = ["injections*"]          # add your other top-level packages here too
+include = ["injections*", "detections*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
