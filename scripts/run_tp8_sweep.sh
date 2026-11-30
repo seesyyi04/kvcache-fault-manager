@@ -42,10 +42,10 @@ SERVER_FLAGS="${SERVER_FLAGS:---enable-prompt-tokens-details --enable-request-id
 # name | fault mode | prefix caching | fault probability
 RUNS=(
   "clean|clean|on|0"
+  "over_aligned|over_aligned|on|${FAULT_P}"
   "clean_repeat|clean|on|0"
   "clean|clean|off|0"
   "under_aligned|under_aligned|on|${FAULT_P}"
-  "over_aligned|over_aligned|on|${FAULT_P}"
   "misaligned|misaligned|on|${FAULT_P}"
 )
 
@@ -150,10 +150,10 @@ for model in $MODELS; do
     start_server "$model" "$pc" "$srv_log"
     t0=$(date +%s)
     if [[ "$DRY_RUN" == 1 ]]; then
-      log "would run: python runner.py --out $out --model $model --prefix-caching $pc --tp $TP --concurrency $CONCURRENCY"
+      log "would run: python experiments/runner.py --out $out --model $model --prefix-caching $pc --tp $TP --concurrency $CONCURRENCY"
     else
-      python runner.py --out "$out" --model "$model" --prefix-caching "$pc" --tp "$TP" \
-        --concurrency "$CONCURRENCY" || log "runner exited non-zero (expected for misaligned)"
+      python experiments/runner.py --out "$out" --model "$model" --prefix-caching "$pc" --tp "$TP" \
+        --concurrency "$CONCURRENCY" || log "runner exited non-zero (expected only for misaligned)"
       cp "$srv_log" "$out/server.log"
       [[ "$FAULT_MODE" != clean && ! -s "$FAULT_LOG_PATH" ]] && \
         log "WARNING: $name produced no fault-log lines; check the plugin is installed and FAULT_MODE reached the server"

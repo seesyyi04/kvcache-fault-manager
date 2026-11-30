@@ -47,7 +47,7 @@ def parse_args():
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--timeout", type=float, default=300.0)
-    p.add_argument("__concurrency", type=int, default=64,
+    p.add_argument("--concurrency", type=int, default=64,
                    help="Requests in flight at once")
     p.add_argument("--resume", action="store_true")
     # Recorded for provenance only:
@@ -119,7 +119,7 @@ def _hardware():
             driver = r.stdout.strip().splitlines()[0]
     except Exception:
         pass
-    return {"gpu_names": gpus, "hostname": platform.node}
+    return {"gpu_names": gpus, "hostname": platform.node()}
 
 def _server_version(base_url):
     try:
@@ -165,6 +165,16 @@ def _extract_metrics(response):
         "tokens_per_second": _get_field(m, "tokens_per_second"),
     }
 
+def _extract_logprobs(choice):
+    """
+    Per-token (tokens, logprobs) from a chat-completion choice.
+    Empty lists when the request did not ask for logprobs.
+    """
+    content = getattr(getattr(choice, "logprobs", None), "content", None) or []
+    tokens = [item.token for item in content]
+    logprobs = [item.logprob for item in content]
+    return tokens, logprobs
+
 def _extract_tokens(choice):
     lp = getattr(choice, "logprobs", None)
     content = getattr(lp, "content", None) if lp is not None else None
@@ -179,7 +189,7 @@ def _extract_tokens(choice):
     return token_ids, logprobs
 
 def _cached_tokens(usage):
-    details = getattr(usage, "prompt_token_details", None) if usage else None
+    details = getattr(usage, "prompt_token_sdetails", None) if usage else None
     return getattr(details, "cached_tokens", None) if details else None
 
 def _load_done_idx(out_path, resume):
@@ -218,7 +228,7 @@ def _send_request(client, model, conv, max_tokens, seed, idx):
 def _build_success_row(idx, response, example, fault_mode):
     choice = response.choices[0]
     text = choice.message.content or ""
-    tokens, logprobs = _extract_logprobs(choice)
+    token_ids, logprobs = _extract_tokens(choice)
 
     gold_label = parse_answer(example["answer"])
     prediction = parse_answer(text)
@@ -292,7 +302,7 @@ def main():
           f"requests={len(todo)} concurrency={args.concurrency}")
 
     n_correct = n_ok = n_errors = n_length_stops = 0
-    total_prompt_tokens = total_completion_tokens = 0
+    total_prompt_tokens = total_output_tokens = 0
     ttfts, queues, gens, itls = [], [], [], []
 
     t0 = time.time()
@@ -332,7 +342,7 @@ def main():
             if processed % 100 == 0:
                 elapsed = time.time() - t0
                 acc_live = (n_correct / n_ok) if n_ok else 0.0
-                print(f"[{processed}/{remaining}] elapsed={elapsed:.0f}s "
+                print(f"[{processed}/{len(todo)}] elapsed={elapsed:.0f}s "
                       f"acc={acc_live:.4f} ok={n_ok} errors={n_errors}", flush=True)
 
     wall_s = time.time() - t0
@@ -347,7 +357,7 @@ def main():
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "args": vars(args),
         "fault_condition": {"mode": fault_mode, "p": fault_p, "seed": fault_seed,
-                            "magnitude:" os.environ.get("FAULT_MAGNITUDE")},
+                            "magnitude": os.environ.get("FAULT_MAGNITUDE")},
         "git": git_info(),
         "model_revision": _model_revision(args.model),
         "versions": {

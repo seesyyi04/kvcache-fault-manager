@@ -103,14 +103,20 @@ def injected(self, *args, **kwargs):
     block_size = _block_size_of(self)
     _write_status_once(cfg["mode_name"], cfg["p"], cfg["seed"], cfg["magnitude"], block_size)
 
+    # vLLM never reports a hit past num_tokens - 1: the last token must be computed
+    # for logits, and the scheduler asserts num_computed_tokens <= num_tokens.
+    num_tokens = getattr(request, "num_tokens", None)
+    max_hit = num_tokens - 1 if num_tokens is not None else None
+
     record = {
         "t": time.time(),
         "pid": os.getpid(),
         "request_id": getattr(request, "request_id", None),
         "mode": cfg["mode_name"],
         "block_size": block_size,
-        "num_tokens": getattr(request, "num_tokens", None),
+        "num_tokens": num_tokens,
         "num_prompt_tokens": len(getattr(request, "prompt_token_ids", None) or []),
+        "max_hit": max_hit,
         "clean": n_computed,
         "injected": False,
         "corrupted": None,
@@ -129,6 +135,9 @@ def injected(self, *args, **kwargs):
         else:
             if corrupted == n_computed:
                 record["skip_reason"] = "no_op"
+            elif max_hit is not None and corrupted > max_hit:
+                record["skip_reason"] = "exceeds_request" # would crash the scheduler
+                record["corrupted"] = corrupted
             else:
                 record.update(injected=True, corrupted=corrupted)
                 _write(record)

@@ -9,7 +9,7 @@ requires-python = ">=3.10"
 dependencies = ["datasets", "openai", "pytest"]
 
 [project.entry-points."vllm.general_plugins"]
-01_fid01 = "injections.plugin:register"
+01_fid01 = "injections.injections_plugin:register"
 02_detection = "detections.invariants_plugin:register"
 
 [tool.setuptools.packages.find]
