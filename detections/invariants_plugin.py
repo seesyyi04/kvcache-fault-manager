@@ -50,7 +50,7 @@ _install_lock = threading.Lock()
 # Only entry per active detector, in stall order.
 # _patched_schedule fans out on_step_boundary() to all of them at every step boundary.
 _detectors = []
-_prefix_cache_detect = None # Optional[PrefixCacheDetecor]
+_prefix_cache_detect = None # Optional[PrefixCacheDetector]
 
 _ORIGINAL_GCB = None
 _ORIGINAL_SCHEDULE = None
@@ -66,9 +66,9 @@ def _report_once(where, exception):
     print(f"[invariants_plugin.py] {where} failed pid={os.getpid()} (reported once): {tb}",
           file=sys.stderr, flush=True)
     detector = _prefix_cache_detect
-    if det is not None:
+    if detector is not None:
         try:
-            det._record_error(f"plugin:{where}", exception)
+            detector._record_error(f"plugin:{where}", exception)
         except Exception:
             pass
 
@@ -189,7 +189,7 @@ def _ensure_prefix_cache_detector(manager):
         return _prefix_cache_detect
     with _install_lock:
         if _prefix_cache_detect is None:
-            det = PrefixCacheDetector(
+            detector = PrefixCacheDetector(
                 manager,
                 _block_size_of(manager),
                 state_check_interval=int(os.environ.get("DETECTION_STATE_CHECK_INTERVAL", "1")),
