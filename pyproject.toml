@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kvcache-fault-manager"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["datasets", "openai", "pytest"]
+
+[project.entry-points."vllm.general_plugins"]
+01_fid01 = "injections.plugin:register"
+02_detection = "detections.invariants_plugin:register"
+
+[tool.setuptools.packages.find]
+include = ["injections*", "detections*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
