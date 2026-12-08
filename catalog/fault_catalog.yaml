@@ -2,6 +2,7 @@ key:
   id: short code, e.g. F-01
   name: name of the fault
   category: [block_management, kv_transfer, scheduling, kv_layout, communication, hardware]
+  tier: [T1, T2, T3, T4]
   fault_site: component where the fault originates or resides
   preconditions: features/config required to trigger it (e.g. prefix_caching, cpu_offload, spec_decode, pd_disagg, hybrid_model)
   blast_radius: how far the damage reaches; [token, request, shared_prefix, engine_instance, cluster]
@@ -9,8 +10,8 @@ key:
   manifestation: [crash, hang, silent, slow]
   severity: [correctness, availability, latency]
   detection_signal: what could reveal this fault
-  references: papers, bug reports, postmortems
   evidence: [confirmed, observed, hypothesized]
+  references: papers, bug reports, postmortems
   existing_mitigation: how it is handled today, if at all
   injectable_in_vllm: yes/no + rough injection method
 
@@ -28,13 +29,15 @@ faults:
     preconditions: [prefix_caching]
     blast_radius: [request, engine_instance]
     persistence: intermittent
-    manifestation: [silent, crash]
+    manifestation: >
+      Silent:
+      Crash:
     severity: [correctness, availability]
     detection_signal: >
       After a prefix-cache hit, the resume point (num_computed_tokens) does
       not equal the end of the last hit block in that KV group's block-size
       units and after any speculative-decoding adjustment. Downstream
-      symptoms: output diverges from a prefix-caching-disabled run of the 
+      symptoms: output diverges from a prefix-caching-disabled run of the
       same prompt (silent) or an out-of-range block/slot index (crash).
     references: [vllm#53142, vllm#50188]
     evidence: confirmed
